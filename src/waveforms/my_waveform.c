@@ -14,6 +14,7 @@
 #include <assert.h>
 #include <string.h>
 
+#include <esp_attr.h>
 #include <esp_log.h>
 #include <esp_heap_caps.h>
 
@@ -42,7 +43,7 @@ static inline int lut_get(const uint8_t (*data)[16][4], int f, int to, int from)
 }
 
 // 源 DU 只认目标 0/15；中间灰 50/50，暗→黑、亮→白
-static uint8_t s_du_data[MY_FULL_DU_FRAMES][16][4];
+EXT_RAM_BSS_ATTR static uint8_t s_du_data[MY_FULL_DU_FRAMES][16][4];
 static const EpdWaveformPhases s_du_phases = {
     .phases = MY_FULL_DU_FRAMES,
     .phase_times = NULL,
@@ -94,8 +95,8 @@ static void gl16_white_tick(uint8_t (*data)[16][4], int frames) {
     lut_or(data, tick, 15, 15, 2);
 }
 
-static uint8_t s_gc16_data[MY_FULL_GC16_FRAMES][16][4];
-static uint8_t s_gl16_data[MY_FULL_GL16_FRAMES][16][4];
+EXT_RAM_BSS_ATTR static uint8_t s_gc16_data[MY_FULL_GC16_FRAMES][16][4];
+EXT_RAM_BSS_ATTR static uint8_t s_gl16_data[MY_FULL_GL16_FRAMES][16][4];
 static const EpdWaveformPhases s_gc16_phases = {
     .phases = MY_GC16_FRAMES,
     .phase_times = NULL,
@@ -294,7 +295,7 @@ void my_waveform_tuned_defaults(my_tuned_level_t levels[16]) {
 }
 
 // Two black-only settling phases and a final hold; other targets are untouched.
-static uint8_t s_black_settle_data[3][16][4];
+EXT_RAM_BSS_ATTR static uint8_t s_black_settle_data[3][16][4];
 static const EpdWaveformPhases s_black_settle_phases = {
     .phases = 3, .phase_times = NULL, .luts = (const uint8_t*)s_black_settle_data,
 };
@@ -366,7 +367,7 @@ static const EpdWaveform s_gray8_waveform = {
 const EpdWaveform* my_waveform_gray8(void) { return &s_gray8_waveform; }
 
 // 黑白转换推黑七相、推白八相；黑→黑在末尾四相补黑，其余同色保持。
-static uint8_t s_short_du_data[8][16][4];
+EXT_RAM_BSS_ATTR static uint8_t s_short_du_data[8][16][4];
 static const EpdWaveformPhases s_short_du_phases = {
     .phases=8, .phase_times=NULL, .luts=(const uint8_t*)s_short_du_data,
 };
@@ -383,7 +384,7 @@ static int short_du_change(int f, int to, int from) {
     return to == from ? 0 : lut_get(s_short_du_data, f, to, from);
 }
 
-static uint8_t s_fast_du_data[14][16][4];
+EXT_RAM_BSS_ATTR static uint8_t s_fast_du_data[14][16][4];
 static const EpdWaveformPhases s_fast_du_phases = {
     .phases=14, .phase_times=NULL, .luts=(const uint8_t*)s_fast_du_data,
 };

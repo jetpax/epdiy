@@ -6,6 +6,8 @@
 
 #include <string.h>
 
+#include <esp_attr.h>
+
 #define MAX_PHASES 64
 
 // data[frame][to][from/4]，每字节高位起 4 个 2bit 动作
@@ -86,7 +88,7 @@ int my_waveform_trim(const EpdWaveformPhases* src, const my_waveform_trim_t* tri
     }
 
     const uint8_t(*data)[16][4] = (const uint8_t(*)[16][4])src->luts;
-    static trimmed_seq_t seqs[16][16];
+    EXT_RAM_BSS_ATTR static trimmed_seq_t seqs[16][16];
     int longest = 0;
 
     for (int to = 0; to < 16; to++) {

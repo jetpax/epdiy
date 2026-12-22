@@ -13,6 +13,14 @@ static inline int ceil_div(int x, int y) {
     return x / y + (x % y != 0);
 }
 
+// Where the queued rows live. Internal by default; a firmware short of internal RAM can build
+// with -DEPD_LINE_QUEUE_CAPS=MALLOC_CAP_SPIRAM, which moves about 63 KB for a 1216x684 panel.
+// The S31 reads its PSRAM through a cache both cores share, and the interrupt that empties the
+// queues (GDMA's EOF) is not cache-safe, so it is held off while the flash is written.
+#ifndef EPD_LINE_QUEUE_CAPS
+#define EPD_LINE_QUEUE_CAPS MALLOC_CAP_INTERNAL
+#endif
+
 /// Initialize the line queue and allocate memory.
 LineQueue_t lq_init(int queue_len, int element_size) {
     LineQueue_t queue;
@@ -26,14 +34,14 @@ LineQueue_t lq_init(int queue_len, int element_size) {
     queue.bufs = calloc(queue.size, sizeof(uint8_t*));
     assert(queue.bufs != NULL);
 
-    // 短队列（流式预填）只放 INTERNAL，不够直接 assert
+    // 短队列（流式预填）默认放 INTERNAL，不够直接 assert
     size_t line_q_bytes = 0;
     for (int i = 0; i < queue.size; i++) {
-        queue.bufs[i] = heap_caps_aligned_alloc(16, elem_buf_size, MALLOC_CAP_INTERNAL);
+        queue.bufs[i] = heap_caps_aligned_alloc(16, elem_buf_size, EPD_LINE_QUEUE_CAPS);
         assert(queue.bufs[i] != NULL);
         line_q_bytes += (size_t)elem_buf_size;
     }
-    ESP_LOGD("epd_dram", "line_q elems=%d×%d=%u B INTERNAL", queue.size, elem_buf_size,
+    ESP_LOGD("epd_dram", "line_q elems=%d×%d=%u B", queue.size, elem_buf_size,
              (unsigned)line_q_bytes);
 
     return queue;
