@@ -25,7 +25,9 @@
 #define MY_FULL_GL16_FRAMES 48
 #define MY_TRIM_ERASE_MAX 11
 #define MY_TRIM_SAT_CUT 5
-#define MY_TRIM_WHITE_SAT_CUT 0
+// As many white frames cut as black ones: ink has to be cleared with as many
+// frames as it was drawn with, or what is left over turns the paper gray.
+#define MY_TRIM_WHITE_SAT_CUT MY_TRIM_SAT_CUT
 #define MY_TRIM_HOLD 3
 #define MY_GC16_FRAMES MY_FULL_GC16_FRAMES
 #define MY_GL16_FRAMES MY_FULL_GL16_FRAMES
@@ -133,8 +135,8 @@ const EpdWaveform MY_WAVEFORM = {
     .temp_intervals = my_waveform_intervals,
 };
 
-static EpdWaveformPhases s_fast_gc_phases = { .phases = 36 };
-static EpdWaveformPhases s_fast_gl_phases = { .phases = 37 };
+static EpdWaveformPhases s_fast_gc_phases;  // my_waveform_init builds both
+static EpdWaveformPhases s_fast_gl_phases;
 static const EpdWaveformPhases* s_fast_gc_ranges[] = { &s_fast_gc_phases };
 static const EpdWaveformPhases* s_fast_gl_ranges[] = { &s_fast_gl_phases };
 static const EpdWaveformMode s_fast_gc_mode = {
@@ -155,7 +157,8 @@ const EpdWaveform* my_waveform_fast(void) {
     return s_fast_gc_phases.luts ? &s_fast_waveform : NULL;
 }
 
-// Reinforce both unchanged endpoints twice to reduce transition residue.
+// Reinforce unchanged black twice. Unchanged white is not driven: white pushed
+// on every update turns gray (see short_du_build).
 static void gc16_reinforce_same_color(uint8_t (*data)[16][4], int frames) {
     assert(frames >= 3);
     for (int f = 0; f < frames; ++f) {
@@ -167,8 +170,6 @@ static void gc16_reinforce_same_color(uint8_t (*data)[16][4], int frames) {
     // Keep the final hold phase; intermediate grays receive no reinforcement.
     lut_or(data, frames - 3, 0, 0, 1);
     lut_or(data, frames - 2, 0, 0, 1);
-    lut_or(data, frames - 3, 15, 15, 2);
-    lut_or(data, frames - 2, 15, 15, 2);
 }
 
 // Shorten white-to-black by one phase and extend black-to-white by one phase.
@@ -183,6 +184,22 @@ static void gc16_adjust_endpoint_transitions(uint8_t (*data)[16][4], int frames)
         if (lut_get(data, f, 15, 0) == 2 && lut_get(data, f + 1, 15, 0) == 0) {
             lut_or(data, f + 1, 15, 0, 2);
             break;
+        }
+    }
+}
+
+// One phase less for white-to-black and for black-to-white, 11 frames each:
+// text drawn and cleared ten times this way left the paper clean, and with 14
+// or 18 clearing frames it left it gray (Metalio E-Ink4-Plus, 12/2026).
+static void gc16_shorten_endpoint_transitions(uint8_t (*data)[16][4], int frames) {
+    for (int black = 0; black < 2; ++black) {
+        const int to = black ? 0 : 15;
+        const int from = 15 - to;
+        for (int f = frames - 1; f >= 0; --f) {
+            if (lut_get(data, f, to, from) == (black ? 1 : 2)) {
+                data[f][to][from / 4] &= (uint8_t)~(3u << (6 - 2 * (from % 4)));
+                break;
+            }
         }
     }
 }
@@ -289,8 +306,8 @@ void my_waveform_tuned_defaults(my_tuned_level_t levels[16]) {
         levels[level].pull = (uint8_t)pull;
         levels[level].clear = (uint8_t)clear;
     }
-    // Its unchanged white and black each get two frames (gc16_reinforce_same_color).
-    levels[15].pull = 2;
+    // Its unchanged black gets two frames, its white none (gc16_reinforce_same_color).
+    levels[15].pull = 0;
     levels[15].black = 2;
 }
 
@@ -345,10 +362,11 @@ void my_waveform_init(void) {
     };
     const int gc = my_waveform_trim(&my_gc_25_0, &trim, data);
     const int gl = my_waveform_trim(&my_gl_25_0, &trim, data + MY_FULL_GC16_FRAMES);
-    assert(gc == s_fast_gc_phases.phases);
+    assert(gc > 0 && gl > 0);
     gc16_reinforce_same_color(data, gc);
-    gc16_adjust_endpoint_transitions(data, gc);
-    assert(gl == s_fast_gl_phases.phases);
+    gc16_shorten_endpoint_transitions(data, gc);
+    s_fast_gc_phases.phases = gc;
+    s_fast_gl_phases.phases = gl;
     gl16_white_tick(data + MY_FULL_GC16_FRAMES, gl);
     s_fast_gc_phases.luts = (const uint8_t*)data;
     s_fast_gl_phases.luts = (const uint8_t*)(data + MY_FULL_GC16_FRAMES);
@@ -481,23 +499,23 @@ static void wipe_build(void) {
         }
     }
 }
-// White staying white gets two white phases at the start of every short DU
-// frame. Each frame the panel scans darkens undriven white a little, most
-// along the panel's edges (Metalio E-Ink4-Plus: about 8% after 12 frames),
-// and this takes it back. The phases must not be the table's last: placed
-// there they turned the whole screen gray.
-#define MY_SHORT_DU_WHITE_TOP_UP 2
+// White frames that clear each level: as many as drew it, up to the table's 8.
+static const uint8_t s_short_du_clear[16] = { 7, 8, 8, 8, 8, 8, 8, 8, 8, 7, 7, 6, 5, 4, 2, 0 };
 static void short_du_build(void) {
     for (int to=0;to<16;++to) for (int from=0;from<16;++from) {
         if (to==from) continue;
         const int endpoint=to<8 ? 0 : 15;
         const int action=endpoint==0 ? 1 : 2;
-        const int frames=endpoint==0 ? 7 : 8;
+        // Gray lands as black or white here. White that is to be light gray and
+        // black that is to be dark gray are there already: nothing to drive.
+        const int frames=from==endpoint ? 0 : endpoint==0 ? 7 : s_short_du_clear[from];
         for (int f=0;f<frames;++f) lut_or(s_short_du_data,f,to,from,action);
         const int fast_frames=endpoint==0 ? 13 : 14;
         for (int f=0;f<fast_frames;++f) lut_or(s_fast_du_data,f,to,from,action);
     }
     for (int f=4;f<8;++f) lut_or(s_short_du_data,f,0,0,1);
-    for (int f=0;f<MY_SHORT_DU_WHITE_TOP_UP;++f) lut_or(s_short_du_data,f,15,15,2);
+    // No action for 15->15. On a Metalio E-Ink4-Plus at its measured VCOM, white
+    // left undriven stayed clean over 30 updates, and white pushed on each one
+    // turned gray, more with every frame (1, 2 and 4 tried, 12/2026).
     for (int f=10;f<14;++f) lut_or(s_fast_du_data,f,0,0,1);
 }

@@ -82,6 +82,20 @@ enum EpdDrawError epd_hl_update_screen(EpdiyHighlevelState* state, enum EpdDrawM
     return epd_hl_update_area(state, mode, temperature, epd_full_screen());
 }
 
+// Record in `back` what a DU pass from `back` to `front` left on the glass: a
+// pixel it changed is black or white there, whatever gray `front` asks for, and
+// one it didn't is as it was. The next pass then starts from the glass.
+static void record_du(uint32_t* back, const uint32_t* front, size_t words) {
+    for (size_t i = 0; i < words; ++i) {
+        uint32_t d = back[i] ^ front[i];
+        if (!d) continue;
+        d |= d >> 2;
+        const uint32_t changed = ((d | d >> 1) & 0x11111111u) * 15;
+        const uint32_t snapped = ((front[i] >> 3) & 0x11111111u) * 15;
+        back[i] = (back[i] & ~changed) | (snapped & changed);
+    }
+}
+
 enum EpdDrawError epd_hl_update_screen_full(
     EpdiyHighlevelState* state, enum EpdDrawMode mode, int temperature
 ) {
@@ -134,7 +148,13 @@ enum EpdDrawError epd_hl_update_screen_full(
     uint32_t t2 = esp_timer_get_time() / 1000;
 
     int fb_size = col_bytes * fb_height;
-    if (err == EPD_DRAW_SUCCESS) memcpy(state->back_fb, state->front_fb, fb_size);
+    if (err == EPD_DRAW_SUCCESS) {
+        if ((mode & 0x3F) == MODE_DU) {
+            record_du((uint32_t*)state->back_fb, (const uint32_t*)state->front_fb, fb_size / 4);
+        } else {
+            memcpy(state->back_fb, state->front_fb, fb_size);
+        }
+    }
 
     uint32_t t3 = esp_timer_get_time() / 1000;
 
