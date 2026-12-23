@@ -57,6 +57,21 @@ EpdiyHighlevelState epd_hl_init(const EpdWaveform* waveform) {
     assert(state.dirty_columns != NULL);
     state.waveform = waveform;
 
+    // A release build leaves the asserts above out. Short of memory, nothing is kept and every
+    // frame comes back NULL for the caller to see: carried on, the frames were written to at
+    // address 0 (a 16 MB ESP32-S31 with 12 MB of its PSRAM already taken).
+    if (state.back_fb == NULL || state.front_fb == NULL || state.difference_fb == NULL
+        || state.dirty_lines == NULL || state.dirty_columns == NULL) {
+        ESP_LOGE("epdiy", "no memory for the frames (%d bytes each)", fb_size);
+        heap_caps_free(state.back_fb);
+        heap_caps_free(state.front_fb);
+        heap_caps_free(state.difference_fb);
+        free(state.dirty_lines);
+        heap_caps_free(state.dirty_columns);
+        memset(&state, 0, sizeof(state));
+        return state;
+    }
+
     ESP_LOGW("epd_dram",
              "hl FB in PSRAM: front+back+diff=%u KB; dirty_cols INTERNAL=%u B",
              (unsigned)((fb_size * 4) / 1024), (unsigned)(epd_width() / 2));
